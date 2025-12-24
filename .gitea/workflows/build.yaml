@@ -35,9 +35,9 @@ jobs:
           make clean PORT_DIR=posix 2>/dev/null || true
           rm -f *.o *.exe
 
-          # 使用交叉编译器构建
-          # 注意：CoreMark Makefile 需要通过 PORT_CFLAGS 传递编译选项
-          make PORT_DIR=posix \
+          # 使用交叉编译器构建（只编译，不运行）
+          # 使用 compile 目标避免运行测试（跨架构无法运行）
+          make compile PORT_DIR=posix \
             CC="aarch64-linux-gnu-gcc" \
             LD="aarch64-linux-gnu-gcc" \
             PORT_CFLAGS="-O2 -static" \
