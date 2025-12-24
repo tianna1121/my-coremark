@@ -1,0 +1,93 @@
+name: Build CoreMark for AArch64
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    env:
+      TZ: Asia/Shanghai
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y gcc-aarch64-linux-gnu make git file curl tzdata
+          ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+          echo "=== Toolchain version ==="
+          aarch64-linux-gnu-gcc --version
+
+      - name: Clone repository
+        run: |
+          git clone --depth 1 http://gitea:3000/${{ github.repository }}.git .
+          ls -la
+
+      - name: Build with cross-compiler
+        run: |
+          echo "=== Building CoreMark for AArch64 ==="
+
+          # 清理旧的构建产物
+          make clean PORT_DIR=posix 2>/dev/null || true
+          rm -f *.o *.exe
+
+          # 使用交叉编译器构建
+          # 注意：CoreMark Makefile 需要通过 PORT_CFLAGS 传递编译选项
+          make PORT_DIR=posix \
+            CC="aarch64-linux-gnu-gcc" \
+            LD="aarch64-linux-gnu-gcc" \
+            PORT_CFLAGS="-O2 -static" \
+            LFLAGS_END="-static -lrt" \
+            XCFLAGS="-DITERATIONS=0"
+
+          echo "=== Build completed ==="
+          ls -la *.exe 2>/dev/null || ls -la coremark* 2>/dev/null || true
+          file coremark.exe
+
+      - name: Verify architecture
+        run: |
+          echo "=== Verifying AArch64 architecture ==="
+          file coremark.exe
+          file coremark.exe | grep -q "aarch64\|ARM aarch64" && echo "✓ Correct: AArch64 binary" || echo "✗ Wrong architecture!"
+
+      - name: Upload to Artifact Repository
+        env:
+          PLATFORM_URL: ${{ secrets.PLATFORM_URL }}
+          PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
+        run: |
+          if [ -z "$PLATFORM_URL" ] || [ -z "$PLATFORM_TOKEN" ]; then
+            echo "Warning: PLATFORM_URL or PLATFORM_TOKEN not set, skipping upload"
+            exit 0
+          fi
+
+          VERSION="1.0.$(date +%Y%m%d%H%M%S)"
+
+          if [ ! -f "coremark.exe" ]; then
+            echo "Error: coremark.exe not found!"
+            ls -la
+            exit 1
+          fi
+
+          echo "Uploading: coremark.exe (version: $VERSION)"
+          file coremark.exe
+
+          curl -X POST "${PLATFORM_URL}/api/v1/artifacts/" \
+            -H "Authorization: Bearer ${PLATFORM_TOKEN}" \
+            -F "name=coremark-aarch64" \
+            -F "description=CoreMark benchmark for AArch64 (static linked, Makefile build)" \
+            -F "version=${VERSION}" \
+            -F "git_commit=${{ github.sha }}" \
+            -F "git_branch=${{ github.ref_name }}" \
+            -F "git_repo=${{ github.repository }}" \
+            -F "build_config=aarch64-linux-gnu-gcc -O2 -static" \
+            -F "compiler_version=gcc-aarch64-linux-gnu" \
+            -F "workflow_name=${{ github.workflow }}" \
+            -F "workflow_run_id=${{ github.run_number }}" \
+            -F "file=@coremark.exe"
+
+          echo ""
+          echo "Upload complete!"
