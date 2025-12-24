@@ -20,6 +20,7 @@ Original Author: Shay Gal-on
         This file contains the framework to acquire a block of memory, seed
    initial parameters, tun t he benchmark and report the results.
 */
+// 测试 ci/cd 20251225
 #include "coremark.h"
 
 /* Function: iterate
