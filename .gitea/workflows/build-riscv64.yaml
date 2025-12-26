@@ -1,0 +1,78 @@
+name: Build CoreMark for RISC-V 64
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    env:
+      TZ: Asia/Shanghai
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y gcc-riscv64-linux-gnu make git file curl tzdata
+          ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+          echo "=== Toolchain version ==="
+          riscv64-linux-gnu-gcc --version
+
+      - name: Clone repository
+        run: |
+          git clone --depth 1 http://gitea:3000/${{ github.repository }}.git .
+          ls -la
+
+      - name: Build with cross-compiler
+        run: |
+          echo "=== Building CoreMark for RISC-V 64 ==="
+
+          make clean PORT_DIR=posix 2>/dev/null || true
+          rm -f *.o *.exe
+
+          make compile PORT_DIR=posix \
+            CC="riscv64-linux-gnu-gcc" \
+            LD="riscv64-linux-gnu-gcc" \
+            PORT_CFLAGS="-O2 -static" \
+            LFLAGS_END="-static -lrt" \
+            XCFLAGS="-DITERATIONS=0"
+
+          echo "=== Build completed ==="
+          file coremark.exe
+
+      - name: Upload to Artifact Repository
+        env:
+          PLATFORM_URL: ${{ secrets.PLATFORM_URL }}
+          PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
+        run: |
+          if [ -z "$PLATFORM_URL" ] || [ -z "$PLATFORM_TOKEN" ]; then
+            echo "Warning: PLATFORM_URL or PLATFORM_TOKEN not set, skipping upload"
+            exit 0
+          fi
+
+          VERSION="1.0.$(date +%Y%m%d%H%M%S)"
+
+          if [ ! -f "coremark.exe" ]; then
+            echo "Error: coremark.exe not found!"
+            exit 1
+          fi
+
+          curl -X POST "${PLATFORM_URL}/api/v1/artifacts/" \
+            -H "Authorization: Bearer ${PLATFORM_TOKEN}" \
+            -F "name=coremark-riscv64" \
+            -F "description=CoreMark benchmark for RISC-V 64 (static linked)" \
+            -F "version=${VERSION}" \
+            -F "git_commit=${{ github.sha }}" \
+            -F "git_branch=${{ github.ref_name }}" \
+            -F "git_repo=${{ github.repository }}" \
+            -F "build_config=riscv64-linux-gnu-gcc -O2 -static" \
+            -F "compiler_version=gcc-riscv64-linux-gnu" \
+            -F "workflow_name=${{ github.workflow }}" \
+            -F "workflow_run_id=${{ github.run_number }}" \
+            -F "file=@coremark.exe"
+
+          echo "Upload complete!"
